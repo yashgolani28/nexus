@@ -35,3 +35,7 @@ First ingest a document using `POST /documents`:
 {"workspace":"demo","doc_id":"policy","title":"Leave policy","text":"Vacation allowance is twenty days."}
 ```
 Then submit the example search. The returned document ID and excerpt provide traceable evidence.
+
+### Retrieval regression evaluation
+
+`POST /evaluate/retrieval` accepts `{"workspace":"demo","k":5,"cases":[{"query":"vacation","relevant_doc_ids":["policy"]}]}`. Returns per-query recall, hit and reciprocal rank plus macro averages. Results are measured at the top k **chunks**, with recall counting unique relevant documents; repeated chunks cannot inflate recall. Use a labeled dataset to compare retrieval variants before introducing embeddings.
