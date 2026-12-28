@@ -20,7 +20,7 @@ python -m pytest -q
 
 ## Scope
 
-Uses lexical retrieval, not embeddings or generation. Workspace is a demo partition, not authentication.
+Uses lexical retrieval by default plus optional client-supplied embeddings and reciprocal rank fusion (RRF). No model downloads, embedding generation or answer generation. Workspace is a demo partition, not authentication.
 
 ## Next milestones
 
@@ -39,3 +39,6 @@ Then submit the example search. The returned document ID and excerpt provide tra
 ### Retrieval regression evaluation
 
 `POST /evaluate/retrieval` accepts `{"workspace":"demo","k":5,"cases":[{"query":"vacation","relevant_doc_ids":["policy"]}]}`. Returns per-query recall, hit and reciprocal rank plus macro averages. Results are measured at the top k **chunks**, with recall counting unique relevant documents; repeated chunks cannot inflate recall. Use a labeled dataset to compare retrieval variants before introducing embeddings.
+
+### Hybrid retrieval
+Pass `embedding_model` and `embeddings` with a document, one vector per existing 100-word chunk (80-word stride). Pass the same model identifier and a query `embedding` to `POST /search`. Vectors are normalized and matched by cosine similarity inside the workspace, then fused with BM25 using reciprocal rank fusion. Exact search is capped at 10,000 vector chunks; this is not an ANN index. Replacing a document removes its old vectors. Client code must generate consistent model embeddings; the API does not generate them. The existing evaluation endpoint still measures lexical search.

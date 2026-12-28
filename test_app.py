@@ -20,3 +20,17 @@ def test_retrieval_evaluation(tmp_path,monkeypatch):
  r=c.post("/evaluate/retrieval",json={"workspace":"a","k":3,"cases":[{"query":"vacation","relevant_doc_ids":["target","private"]},{"query":"unmatched","relevant_doc_ids":["target"]}]}).json()
  assert r["cases"][0]["retrieved_doc_ids"]==["target"]
  assert r["mean_recall"]==0.25 and r["hit_rate"]==0.5 and r["mrr"]==0.5
+
+def test_hybrid_vectors_and_replacement(tmp_path,monkeypatch):
+ monkeypatch.setattr(app,"DB",str(tmp_path/"hybrid.db"))
+ c=TestClient(app.app)
+ doc={"workspace":"a","doc_id":"a1","title":"Policy","text":"Annual leave","embedding_model":"demo","embeddings":[[1,0]]}
+ assert c.post("/documents",json=doc).status_code==200
+ assert c.post("/documents",json={**doc,"workspace":"b","doc_id":"secret"}).status_code==200
+ q={"workspace":"a","query":"vacation","embedding_model":"demo","embedding":[1,0]}
+ r=c.post("/search",json=q).json()
+ assert r["method"]=="hybrid_rrf" and [x["doc_id"] for x in r["evidence"]]==["a1"]
+ assert c.post("/search",json={**q,"embedding":[1,0,0]}).status_code==422
+ assert c.post("/documents",json={**doc,"embeddings":[[0,0]]}).status_code==422
+ assert c.post("/documents",json={k:v for k,v in doc.items() if k not in ("embedding_model","embeddings")}).status_code==200
+ assert c.post("/search",json=q).json()["evidence"]==[]
