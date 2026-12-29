@@ -91,6 +91,7 @@ def search(s:Search):
 class RetrievalCase(BaseModel):
     query: str=Field(min_length=1,max_length=1000)
     relevant_doc_ids: list[str]=Field(min_length=1,max_length=100)
+    embedding: list[float] | None=Field(default=None,max_length=2048)
 
 class RetrievalEvaluation(BaseModel):
     workspace: str=Field(min_length=1,max_length=100)
@@ -113,3 +114,30 @@ def evaluate_retrieval(request: RetrievalEvaluation):
             "mean_recall":sum(r["recall"] for r in rows)/len(rows),
             "hit_rate":sum(r["hit"] for r in rows)/len(rows),
             "mrr":sum(r["reciprocal_rank"] for r in rows)/len(rows)}
+
+class RetrievalComparison(RetrievalEvaluation):
+    embedding_model: str=Field(min_length=1,max_length=100)
+
+@app.post("/evaluate/compare")
+def compare_retrieval(request: RetrievalComparison):
+    if any(case.embedding is None for case in request.cases):
+        raise HTTPException(422,"All comparison cases require an embedding")
+    baseline=evaluate_retrieval(request)
+    rows=[]
+    for case,original in zip(request.cases,baseline["cases"]):
+        evidence=search(Search(workspace=request.workspace,query=case.query,limit=request.k,
+                               embedding_model=request.embedding_model,embedding=case.embedding))["evidence"]
+        ranked=[item["doc_id"] for item in evidence]
+        relevant=set(case.relevant_doc_ids)
+        hits=relevant.intersection(ranked)
+        first=next((i for i,doc in enumerate(ranked,1) if doc in relevant),None)
+        recall=len(hits)/len(relevant)
+        rr=1/first if first else 0.0
+        rows.append({"query":case.query,"lexical":original["retrieved_doc_ids"],"hybrid":ranked,
+                     "hybrid_recall":recall,"hybrid_hit":int(bool(hits)),"hybrid_rr":rr,
+                     "delta_recall":recall-original["recall"],"delta_rr":rr-original["reciprocal_rank"]})
+    avg=lambda key:sum(r[key] for r in rows)/len(rows)
+    return {"k":request.k,"cases":rows,
+            "lexical":{"mean_recall":baseline["mean_recall"],"hit_rate":baseline["hit_rate"],"mrr":baseline["mrr"]},
+            "hybrid":{"mean_recall":avg("hybrid_recall"),"hit_rate":avg("hybrid_hit"),"mrr":avg("hybrid_rr")},
+            "delta":{"mean_recall":avg("delta_recall"),"mrr":avg("delta_rr")}}

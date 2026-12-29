@@ -34,3 +34,15 @@ def test_hybrid_vectors_and_replacement(tmp_path,monkeypatch):
  assert c.post("/documents",json={**doc,"embeddings":[[0,0]]}).status_code==422
  assert c.post("/documents",json={k:v for k,v in doc.items() if k not in ("embedding_model","embeddings")}).status_code==200
  assert c.post("/search",json=q).json()["evidence"]==[]
+
+def test_hybrid_comparison(tmp_path,monkeypatch):
+ monkeypatch.setattr(app,"DB",str(tmp_path/"compare.db"))
+ c=TestClient(app.app)
+ doc={"workspace":"a","doc_id":"target","title":"Policy","text":"Annual leave","embedding_model":"demo","embeddings":[[1,0]]}
+ assert c.post("/documents",json=doc).status_code==200
+ data={"workspace":"a","embedding_model":"demo","k":1,"cases":[{"query":"vacation","relevant_doc_ids":["target"],"embedding":[1,0]}]}
+ r=c.post("/evaluate/compare",json=data).json()
+ assert r["lexical"]["mean_recall"]==0 and r["hybrid"]["mean_recall"]==1
+ assert r["delta"]["mrr"]==1
+ data["cases"][0].pop("embedding")
+ assert c.post("/evaluate/compare",json=data).status_code==422
