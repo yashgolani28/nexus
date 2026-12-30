@@ -46,3 +46,18 @@ def test_hybrid_comparison(tmp_path,monkeypatch):
  assert r["delta"]["mrr"]==1
  data["cases"][0].pop("embedding")
  assert c.post("/evaluate/compare",json=data).status_code==422
+
+def test_delete_document_clears_vectors_only_in_workspace(tmp_path,monkeypatch):
+ monkeypatch.setattr(app,"DB",str(tmp_path/"delete.db"))
+ c=TestClient(app.app)
+ doc={"workspace":"a","doc_id":"d","title":"Policy","text":"Annual leave","embedding_model":"demo","embeddings":[[1,0]]}
+ for workspace in ("a","b"):
+  assert c.post("/documents",json={**doc,"workspace":workspace}).status_code==200
+ assert c.post("/documents",json={**doc,"text":"  "}).status_code==422
+ assert c.delete("/documents/a/d").json()["deleted_chunks"]==1
+ assert c.delete("/documents/a/d").status_code==404
+ q={"query":"leave","embedding_model":"demo","embedding":[1,0]}
+ assert not c.post("/search",json={**q,"workspace":"a"}).json()["evidence"]
+ assert c.post("/search",json={**q,"workspace":"b"}).json()["evidence"]
+ with app.closing(app.connect()) as db:
+  assert db.execute("SELECT count(*) FROM vectors").fetchone()[0]==1

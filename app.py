@@ -36,6 +36,8 @@ def unit_vector(values):
 @app.post("/documents")
 def ingest(d:Document):
     words=d.text.split()
+    if not words:
+        raise HTTPException(422,"Document has no indexable text")
     chunks=[" ".join(words[i:i+100]) for i in range(0,len(words),80)]
     if (d.embeddings is None) != (d.embedding_model is None):
         raise HTTPException(422,"Supply embeddings and model together")
@@ -54,6 +56,15 @@ def ingest(d:Document):
             if vectors is not None:
                 db.execute("INSERT INTO vectors VALUES(?,?,?)",(cursor.lastrowid,d.embedding_model,json.dumps(vectors[i])))
     return {"indexed_chunks":len(chunks),"doc_id":d.doc_id}
+@app.delete("/documents/{workspace}/{doc_id}")
+def delete_document(workspace: str, doc_id: str):
+    with closing(connect()) as db, db:
+        db.execute("DELETE FROM vectors WHERE chunk_id IN (SELECT rowid FROM chunks WHERE workspace=? AND doc_id=?)",(workspace,doc_id))
+        deleted=db.execute("DELETE FROM chunks WHERE workspace=? AND doc_id=?",(workspace,doc_id)).rowcount
+        if not deleted:
+            raise HTTPException(404,"Document not found")
+    return {"deleted_chunks":deleted,"doc_id":doc_id}
+
 @app.post("/search")
 def search(s:Search):
     if (s.embedding is None) != (s.embedding_model is None):
