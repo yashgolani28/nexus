@@ -1,4 +1,4 @@
-import sqlite3, re, os, json, math
+import sqlite3, re, os, json, math, hashlib
 from contextlib import closing
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -33,15 +33,33 @@ def unit_vector(values):
         raise HTTPException(422,"Invalid embedding norm")
     return [x/norm for x in values]
 
+LOCAL_MODEL = "local-hash-v1"
+
+def local_embedding(text):
+    """Deterministic word/character features, not a learned semantic model."""
+    values=[0.0]*512
+    for token in re.findall(r"\w+",text.casefold()):
+        padded="^"+token+"$"
+        features=[("w:"+token,2.0)]+[("c:"+padded[i:i+3],1.0) for i in range(len(padded)-2)]
+        for feature,weight in features:
+            key=int.from_bytes(hashlib.blake2b(feature.encode(),digest_size=8).digest(),"big")
+            values[key%len(values)]+=weight if key & 512 else -weight
+    return unit_vector(values)
+
 @app.post("/documents")
 def ingest(d:Document):
     words=d.text.split()
     if not words:
         raise HTTPException(422,"Document has no indexable text")
     chunks=[" ".join(words[i:i+100]) for i in range(0,len(words),80)]
-    if (d.embeddings is None) != (d.embedding_model is None):
+    if d.embedding_model == LOCAL_MODEL:
+        if d.embeddings is not None:
+            raise HTTPException(422,"Local model generates its own embeddings")
+        vectors=[local_embedding(chunk) for chunk in chunks]
+    elif (d.embeddings is None) != (d.embedding_model is None):
         raise HTTPException(422,"Supply embeddings and model together")
-    vectors=None
+    else:
+        vectors=None
     if d.embeddings is not None:
         if not d.embedding_model.strip() or len(d.embeddings)!=len(chunks):
             raise HTTPException(422,"One embedding per chunk is required")
@@ -67,9 +85,14 @@ def delete_document(workspace: str, doc_id: str):
 
 @app.post("/search")
 def search(s:Search):
-    if (s.embedding is None) != (s.embedding_model is None):
-        raise HTTPException(422,"Supply query embedding and model together")
-    q=unit_vector(s.embedding) if s.embedding is not None else None
+    if s.embedding_model == LOCAL_MODEL:
+        if s.embedding is not None:
+            raise HTTPException(422,"Local model generates its own embeddings")
+        q=local_embedding(s.query)
+    else:
+        if (s.embedding is None) != (s.embedding_model is None):
+            raise HTTPException(422,"Supply query embedding and model together")
+        q=unit_vector(s.embedding) if s.embedding is not None else None
     if q is not None and not s.embedding_model.strip():
         raise HTTPException(422,"Embedding model is empty")
     tokens=re.findall(r"\w+",s.query)
@@ -131,7 +154,7 @@ class RetrievalComparison(RetrievalEvaluation):
 
 @app.post("/evaluate/compare")
 def compare_retrieval(request: RetrievalComparison):
-    if any(case.embedding is None for case in request.cases):
+    if request.embedding_model != LOCAL_MODEL and any(case.embedding is None for case in request.cases):
         raise HTTPException(422,"All comparison cases require an embedding")
     baseline=evaluate_retrieval(request)
     rows=[]

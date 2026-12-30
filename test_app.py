@@ -61,3 +61,18 @@ def test_delete_document_clears_vectors_only_in_workspace(tmp_path,monkeypatch):
  assert c.post("/search",json={**q,"workspace":"b"}).json()["evidence"]
  with app.closing(app.connect()) as db:
   assert db.execute("SELECT count(*) FROM vectors").fetchone()[0]==1
+
+def test_local_hash_hybrid_search_and_comparison(tmp_path,monkeypatch):
+ monkeypatch.setattr(app,"DB",str(tmp_path/"local.db"))
+ c=TestClient(app.app)
+ doc={"workspace":"a","doc_id":"target","title":"Policy","text":"Reimbursement","embedding_model":"local-hash-v1"}
+ assert c.post("/documents",json=doc).status_code==200
+ assert c.post("/documents",json={**doc,"embeddings":[[1,0]]}).status_code==422
+ assert c.post("/documents",json={**doc,"workspace":"b","doc_id":"hidden"}).status_code==200
+ q={"workspace":"a","query":"Reimbursment","embedding_model":"local-hash-v1"}
+ r=c.post("/search",json=q).json()
+ assert r["method"]=="hybrid_rrf" and [x["doc_id"] for x in r["evidence"]]==["target"]
+ assert c.post("/search",json={**q,"embedding":[1,0]}).status_code==422
+ result=c.post("/evaluate/compare",json={"workspace":"a","embedding_model":"local-hash-v1","cases":[{"query":"Reimbursment","relevant_doc_ids":["target"]}]}).json()
+ assert result["lexical"]["mean_recall"]==0 and result["hybrid"]["mean_recall"]==1
+ assert app.local_embedding("ABC")==app.local_embedding("abc")
