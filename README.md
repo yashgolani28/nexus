@@ -48,3 +48,5 @@ Pass `embedding_model` and `embeddings` with a document, one vector per existing
 Delete an indexed document with `DELETE /documents/{workspace}/{doc_id}`. Both lexical chunks and attached vectors are removed atomically; other workspaces are unaffected. Blank replacement text is rejected before changing the index.
 
 For an offline hybrid retrieval baseline, use `embedding_model: "local-hash-v1"` on document ingestion, search, and retrieval comparisons without supplying embedding arrays. Nexus generates deterministic 512-dimensional signed word and character features to help match spelling variants. This is not a learned semantic model; use supplied embeddings for semantic search. The comparison endpoint evaluates both lexical and local hybrid retrieval on the same cases.
+
+Search and retrieval-evaluation cases accept optional `doc_ids` (1–100 IDs). The pre-ranking allowlist restricts both lexical and vector candidates within the specified workspace; it is a retrieval filter, not authentication.

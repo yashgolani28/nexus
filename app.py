@@ -22,6 +22,7 @@ class Search(BaseModel):
     workspace: str=Field(min_length=1,max_length=100)
     query: str=Field(min_length=1,max_length=1000)
     limit: int=Field(default=5,ge=1,le=20)
+    doc_ids: list[str] | None=Field(default=None,min_length=1,max_length=100)
     embedding_model: str | None=Field(default=None,max_length=100)
     embedding: list[float] | None=Field(default=None,max_length=2048)
 
@@ -97,11 +98,16 @@ def search(s:Search):
         raise HTTPException(422,"Embedding model is empty")
     tokens=re.findall(r"\w+",s.query)
     expression=" OR ".join('"'+t+'"' for t in tokens[:30])
+    filters=""
+    params=[]
+    if s.doc_ids is not None:
+        filters=" AND doc_id IN ("+",".join("?" for _ in s.doc_ids)+")"
+        params=s.doc_ids
     with closing(connect()) as db:
-        lexical=[dict(r) for r in db.execute("SELECT rowid,doc_id,title,excerpt,bm25(chunks) AS rank FROM chunks WHERE chunks MATCH ? AND workspace=? ORDER BY rank,rowid LIMIT ?",(expression,s.workspace,max(s.limit,50) if q is not None else s.limit)).fetchall()] if tokens else []
+        lexical=[dict(r) for r in db.execute("SELECT rowid,doc_id,title,excerpt,bm25(chunks) AS rank FROM chunks WHERE chunks MATCH ? AND workspace=?"+filters+" ORDER BY rank,rowid LIMIT ?",(expression,s.workspace,*params,max(s.limit,50) if q is not None else s.limit)).fetchall()] if tokens else []
         if q is None:
             return {"evidence":lexical,"answer":lexical[0]["excerpt"] if lexical else None,"method":"extractive"}
-        candidates=db.execute("SELECT c.rowid,c.doc_id,c.title,c.excerpt,v.vector FROM chunks c JOIN vectors v ON c.rowid=v.chunk_id WHERE c.workspace=? AND v.model=? LIMIT 10001",(s.workspace,s.embedding_model)).fetchall()
+        candidates=db.execute("SELECT c.rowid,c.doc_id,c.title,c.excerpt,v.vector FROM chunks c JOIN vectors v ON c.rowid=v.chunk_id WHERE c.workspace=? AND v.model=?"+filters+" LIMIT 10001",(s.workspace,s.embedding_model,*params)).fetchall()
         if len(candidates)>10000:
             raise HTTPException(422,"Exact vector scan exceeds 10000 chunks")
         vector_rank=[]
@@ -125,6 +131,7 @@ def search(s:Search):
 class RetrievalCase(BaseModel):
     query: str=Field(min_length=1,max_length=1000)
     relevant_doc_ids: list[str]=Field(min_length=1,max_length=100)
+    doc_ids: list[str] | None=Field(default=None,min_length=1,max_length=100)
     embedding: list[float] | None=Field(default=None,max_length=2048)
 
 class RetrievalEvaluation(BaseModel):
@@ -136,7 +143,7 @@ class RetrievalEvaluation(BaseModel):
 def evaluate_retrieval(request: RetrievalEvaluation):
     rows=[]
     for case in request.cases:
-        evidence=search(Search(workspace=request.workspace,query=case.query,limit=request.k))["evidence"]
+        evidence=search(Search(workspace=request.workspace,query=case.query,limit=request.k,doc_ids=case.doc_ids))["evidence"]
         ranked=[item["doc_id"] for item in evidence]
         relevant=set(case.relevant_doc_ids)
         hits=relevant.intersection(ranked)
@@ -159,7 +166,7 @@ def compare_retrieval(request: RetrievalComparison):
     baseline=evaluate_retrieval(request)
     rows=[]
     for case,original in zip(request.cases,baseline["cases"]):
-        evidence=search(Search(workspace=request.workspace,query=case.query,limit=request.k,
+        evidence=search(Search(workspace=request.workspace,query=case.query,limit=request.k,doc_ids=case.doc_ids,
                                embedding_model=request.embedding_model,embedding=case.embedding))["evidence"]
         ranked=[item["doc_id"] for item in evidence]
         relevant=set(case.relevant_doc_ids)

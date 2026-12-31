@@ -76,3 +76,15 @@ def test_local_hash_hybrid_search_and_comparison(tmp_path,monkeypatch):
  result=c.post("/evaluate/compare",json={"workspace":"a","embedding_model":"local-hash-v1","cases":[{"query":"Reimbursment","relevant_doc_ids":["target"]}]}).json()
  assert result["lexical"]["mean_recall"]==0 and result["hybrid"]["mean_recall"]==1
  assert app.local_embedding("ABC")==app.local_embedding("abc")
+
+def test_search_filter_applies_to_both_rankers_and_eval(tmp_path,monkeypatch):
+ monkeypatch.setattr(app,"DB",str(tmp_path/"scope.db"))
+ c=TestClient(app.app)
+ for workspace,doc in (("a","target"),("a","other"),("b","target")):
+  assert c.post("/documents",json={"workspace":workspace,"doc_id":doc,"title":doc,"text":"annual leave","embedding_model":"local-hash-v1"}).status_code==200
+ q={"workspace":"a","query":"leave","doc_ids":["target"]}
+ for model in ({},{"embedding_model":"local-hash-v1"}):
+  r=c.post("/search",json={**q,**model}).json()
+  assert [x["doc_id"] for x in r["evidence"]]==["target"]
+ r=c.post("/evaluate/compare",json={"workspace":"a","embedding_model":"local-hash-v1","cases":[{"query":"leave","doc_ids":["other"],"relevant_doc_ids":["target"]}]}).json()
+ assert r["hybrid"]["mean_recall"]==r["lexical"]["mean_recall"]==0
