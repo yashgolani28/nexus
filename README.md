@@ -52,3 +52,5 @@ For an offline hybrid retrieval baseline, use `embedding_model: "local-hash-v1"`
 Search and retrieval-evaluation cases accept optional `doc_ids` (1–100 IDs). The pre-ranking allowlist restricts both lexical and vector candidates within the specified workspace; it is a retrieval filter, not authentication.
 
 Ingestion checks the vector dimension against existing documents using the same model in the same workspace, inside the replacement transaction. Invalid replacements leave the previous index intact; isolated workspaces may use different dimensions.
+
+`GET /documents/{workspace}?limit=20&after=...` lists document IDs, titles, chunk counts, embedded counts and embedding model without returning document text. The stable ID cursor `next_after` supports inventory pagination inside a workspace; workspace identifiers are not authentication.

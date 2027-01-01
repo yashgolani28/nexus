@@ -1,6 +1,6 @@
 import sqlite3, re, os, json, math, hashlib
 from contextlib import closing
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 app=FastAPI(title="Nexus",version="0.1.0")
 DB=os.getenv("NEXUS_DB","nexus.db")
@@ -187,3 +187,15 @@ def compare_retrieval(request: RetrievalComparison):
             "lexical":{"mean_recall":baseline["mean_recall"],"hit_rate":baseline["hit_rate"],"mrr":baseline["mrr"]},
             "hybrid":{"mean_recall":avg("hybrid_recall"),"hit_rate":avg("hybrid_hit"),"mrr":avg("hybrid_rr")},
             "delta":{"mean_recall":avg("delta_recall"),"mrr":avg("delta_rr")}}
+
+@app.get("/documents/{workspace}")
+def list_documents(workspace:str,limit:int=Query(20,ge=1,le=100),after:str|None=Query(None,max_length=100)):
+    with closing(connect()) as db:
+        rows=db.execute("""SELECT c.doc_id, min(c.title) AS title, count(*) AS chunk_count,
+            count(v.chunk_id) AS embedded_chunks, min(v.model) AS embedding_model
+            FROM chunks c LEFT JOIN vectors v ON c.rowid=v.chunk_id
+            WHERE c.workspace=? AND (? IS NULL OR c.doc_id>?)
+            GROUP BY c.doc_id ORDER BY c.doc_id LIMIT ?""",(workspace,after,after,limit+1)).fetchall()
+    documents=[dict(r) for r in rows[:limit]]
+    return {"documents":documents,"next_after":documents[-1]["doc_id"] if len(rows)>limit else None}
+

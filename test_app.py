@@ -100,3 +100,15 @@ def test_dimension_guard_preserves_previous_document(tmp_path,monkeypatch):
  assert c.post("/documents",json={**base,"text":"changed","embeddings":[[1,0,0]]}).status_code==422
  r=c.post("/search",json={"workspace":"a","query":"alpha","embedding_model":"m","embedding":[1,0]}).json()
  assert {x["doc_id"] for x in r["evidence"]}=={"first","second"}
+
+def test_document_inventory_keyset_and_workspace_scope(tmp_path,monkeypatch):
+ monkeypatch.setattr(app,"DB",str(tmp_path/"inventory.db"))
+ c=TestClient(app.app)
+ for workspace,doc in (("a","b"),("a","a"),("b","secret"),("a","c")):
+  assert c.post("/documents",json={"workspace":workspace,"doc_id":doc,"title":doc,"text":"test data","embedding_model":"local-hash-v1"}).status_code==200
+ r=c.get("/documents/a",params={"limit":2}).json()
+ assert [x["doc_id"] for x in r["documents"]]==["a","b"]
+ assert r["documents"][0]["embedded_chunks"]==1 and r["next_after"]=="b"
+ r=c.get("/documents/a",params={"limit":2,"after":"b"}).json()
+ assert [x["doc_id"] for x in r["documents"]]==["c"] and r["next_after"] is None
+ assert c.get("/documents/a",params={"limit":0}).status_code==422
