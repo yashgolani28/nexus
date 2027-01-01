@@ -88,3 +88,15 @@ def test_search_filter_applies_to_both_rankers_and_eval(tmp_path,monkeypatch):
   assert [x["doc_id"] for x in r["evidence"]]==["target"]
  r=c.post("/evaluate/compare",json={"workspace":"a","embedding_model":"local-hash-v1","cases":[{"query":"leave","doc_ids":["other"],"relevant_doc_ids":["target"]}]}).json()
  assert r["hybrid"]["mean_recall"]==r["lexical"]["mean_recall"]==0
+
+def test_dimension_guard_preserves_previous_document(tmp_path,monkeypatch):
+ monkeypatch.setattr(app,"DB",str(tmp_path/"dims.db"))
+ c=TestClient(app.app)
+ base={"workspace":"a","doc_id":"first","title":"One","text":"alpha","embedding_model":"m","embeddings":[[1,0]]}
+ assert c.post("/documents",json=base).status_code==200
+ assert c.post("/documents",json={**base,"doc_id":"second","text":"beta","embeddings":[[1,0,0]]}).status_code==422
+ assert c.post("/documents",json={**base,"workspace":"b","embeddings":[[1,0,0]]}).status_code==200
+ assert c.post("/documents",json={**base,"doc_id":"second"}).status_code==200
+ assert c.post("/documents",json={**base,"text":"changed","embeddings":[[1,0,0]]}).status_code==422
+ r=c.post("/search",json={"workspace":"a","query":"alpha","embedding_model":"m","embedding":[1,0]}).json()
+ assert {x["doc_id"] for x in r["evidence"]}=={"first","second"}

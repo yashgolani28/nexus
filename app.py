@@ -68,6 +68,11 @@ def ingest(d:Document):
         if len({len(v) for v in vectors})!=1:
             raise HTTPException(422,"Embedding dimension mismatch")
     with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if vectors:
+            dimensions=db.execute("SELECT DISTINCT json_array_length(v.vector) FROM vectors v JOIN chunks c ON c.rowid=v.chunk_id WHERE c.workspace=? AND c.doc_id!=? AND v.model=?",(d.workspace,d.doc_id,d.embedding_model)).fetchall()
+            if any(row[0]!=len(vectors[0]) for row in dimensions):
+                raise HTTPException(422,"Embedding dimension conflicts with existing workspace model")
         db.execute("DELETE FROM vectors WHERE chunk_id IN (SELECT rowid FROM chunks WHERE workspace=? AND doc_id=?)",(d.workspace,d.doc_id))
         db.execute("DELETE FROM chunks WHERE workspace=? AND doc_id=?",(d.workspace,d.doc_id))
         for i,chunk in enumerate(chunks):
