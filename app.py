@@ -109,6 +109,8 @@ def search(s:Search):
         filters=" AND doc_id IN ("+",".join("?" for _ in s.doc_ids)+")"
         params=s.doc_ids
     with closing(connect()) as db:
+        # Both retrieval channels must observe the same committed snapshot.
+        db.execute("BEGIN")
         lexical=[dict(r) for r in db.execute("SELECT rowid,doc_id,title,excerpt,bm25(chunks) AS rank FROM chunks WHERE chunks MATCH ? AND workspace=?"+filters+" ORDER BY rank,rowid LIMIT ?",(expression,s.workspace,*params,max(s.limit,50) if q is not None else s.limit)).fetchall()] if tokens else []
         if q is None:
             return {"evidence":lexical,"answer":lexical[0]["excerpt"] if lexical else None,"method":"extractive"}

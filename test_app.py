@@ -112,3 +112,20 @@ def test_document_inventory_keyset_and_workspace_scope(tmp_path,monkeypatch):
  r=c.get("/documents/a",params={"limit":2,"after":"b"}).json()
  assert [x["doc_id"] for x in r["documents"]]==["c"] and r["next_after"] is None
  assert c.get("/documents/a",params={"limit":0}).status_code==422
+
+def test_search_reads_one_snapshot(monkeypatch,tmp_path):
+    import app as module
+    monkeypatch.setattr(module,"DB",str(tmp_path/"snapshot.db"))
+    module.ingest(module.Document(workspace="w",doc_id="a",title="a",text="alpha",embedding_model=module.LOCAL_MODEL))
+    original=module.connect
+    statements=[]
+    def traced():
+        db=original()
+        db.set_trace_callback(statements.append)
+        return db
+    monkeypatch.setattr(module,"connect",traced)
+    result=module.search(module.Search(workspace="w",query="alpha",embedding_model=module.LOCAL_MODEL))
+    assert result["evidence"][0]["doc_id"]=="a"
+    assert statements[0]=="BEGIN"
+    assert any("bm25" in x for x in statements) and any("JOIN vectors" in x for x in statements)
+
